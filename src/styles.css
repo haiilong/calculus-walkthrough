@@ -1,0 +1,106 @@
+/* Theme tokens — both palettes share names, the data-theme attribute swaps values. */
+:root,
+:root[data-theme='dark'] {
+  --bg: #0f1117;
+  --bg-elev: #161922;
+  --panel-bg: #161922;
+  --panel-bg-soft: #131722;
+  --input-bg: #1c2030;
+  --chip-bg: #1c2030;
+  --chip-bg-hover: #232838;
+  --border: #2a2f3e;
+  --border-soft: #20242f;
+  --text: #e5e7eb;
+  --text-dim: #94a3b8;
+  --text-muted: #64748b;
+  --accent: #60a5fa;
+  --accent-strong: #3b82f6;
+  --accent-soft: rgba(96, 165, 250, 0.15);
+  --error: #f87171;
+  --error-soft: rgba(248, 113, 113, 0.12);
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.08);
+  --warn: #fbbf24;
+
+  /* Rule category palette — used by StepCard chip and sidebar.
+     Each has -bg, -fg, -border so it adapts cleanly per theme. */
+  --cat-diff-bg: rgba(96, 165, 250, 0.18);
+  --cat-diff-fg: #93c5fd;
+  --cat-diff-border: rgba(96, 165, 250, 0.45);
+  --cat-int-bg: rgba(167, 139, 250, 0.18);
+  --cat-int-fg: #c4b5fd;
+  --cat-int-border: rgba(167, 139, 250, 0.45);
+  --cat-implicit-bg: rgba(244, 114, 182, 0.18);
+  --cat-implicit-fg: #f9a8d4;
+  --cat-implicit-border: rgba(244, 114, 182, 0.45);
+  --cat-algebra-bg: rgba(148, 163, 184, 0.16);
+  --cat-algebra-fg: #cbd5e1;
+  --cat-algebra-border: rgba(148, 163, 184, 0.40);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #f6f7fb;
+  --bg-elev: #ffffff;
+  --panel-bg: #ffffff;
+  --panel-bg-soft: #fafbfd;
+  --input-bg: #f1f4f9;
+  --chip-bg: #f1f4f9;
+  --chip-bg-hover: #e6ebf3;
+  --border: #e2e7ee;
+  --border-soft: #edf0f5;
+  --text: #0f172a;
+  --text-dim: #475569;
+  --text-muted: #94a3b8;
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --error: #dc2626;
+  --error-soft: rgba(220, 38, 38, 0.06);
+  --ok: #16a34a;
+  --ok-soft: rgba(22, 163, 74, 0.06);
+  --warn: #d97706;
+
+  --cat-diff-bg: rgba(37, 99, 235, 0.10);
+  --cat-diff-fg: #1d4ed8;
+  --cat-diff-border: rgba(37, 99, 235, 0.30);
+  --cat-int-bg: rgba(124, 58, 237, 0.10);
+  --cat-int-fg: #6d28d9;
+  --cat-int-border: rgba(124, 58, 237, 0.30);
+  --cat-implicit-bg: rgba(219, 39, 119, 0.10);
+  --cat-implicit-fg: #be185d;
+  --cat-implicit-border: rgba(219, 39, 119, 0.30);
+  --cat-algebra-bg: rgba(100, 116, 139, 0.10);
+  --cat-algebra-fg: #475569;
+  --cat-algebra-border: rgba(100, 116, 139, 0.28);
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #app {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  min-height: 100vh;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+a { color: var(--accent); }
+
+button { font-family: inherit; }
+
+.katex { color: var(--text); }
+
+:root[data-theme='light'] ::selection { background: rgba(37, 99, 235, 0.18); }
+:root[data-theme='dark']  ::selection { background: rgba(96, 165, 250, 0.30); }
