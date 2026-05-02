@@ -28,6 +28,7 @@ interface Rewrite {
   rewritten: Expr
   ruleId: string
   detail?: string
+  subRuleId?: string
 }
 
 const UNSUPPORTED_RULE = 'a/unsupported'
@@ -244,7 +245,8 @@ function rewriteIntOp(arg: Expr, x: string): Rewrite {
     return {
       rewritten: add(mul({ kind: 'var', name: x }, arg), neg({ kind: 'var', name: x })),
       ruleId: 'i/by-parts',
-      detail: 'By parts with u = ln x, dv = dx gives x ln x − x.',
+      subRuleId: 'd/ln',
+      detail: 'By parts with u = ln x, dv = dx. Then v = x and du = (1/x) dx, giving x ln x − x.',
     }
   }
 
@@ -330,12 +332,13 @@ function tryLinearSub(arg: Expr, x: string): Rewrite | null {
   const sub = directAntiderivative(formAtX, x)
   if (!sub) return null
   const innerNode = inner.expr
-  const F_innerNode = substituteVar(sub, x, innerNode)
+  const F_innerNode = substituteVar(sub.expr, x, innerNode)
   const factor = lin.a === 1 ? null : div(num(1), num(lin.a))
   const result = factor ? mul(factor, F_innerNode) : F_innerNode
   return {
     rewritten: result,
     ruleId: 'i/linear-sub',
+    subRuleId: sub.ruleId,
     detail: `Inner is ${formatLinear(lin)}. Antidifferentiate the outer, substitute the linear back, divide by ${lin.a}.`,
   }
 }
@@ -372,27 +375,35 @@ function innerOfLinearCandidate(e: Expr, x: string): InnerHandle | null {
 }
 
 // Closed-form antiderivative when the integrand has a direct match.
-// Used by linear-substitution to compute F(x) before rebuilding F(ax+b).
-function directAntiderivative(e: Expr, x: string): Expr | null {
+// Returns both the expression and the rule that supplied it, so callers
+// (especially linear-sub) can credit the underlying rule on the step card.
+interface DirectAnti { expr: Expr; ruleId: string }
+function directAntiderivative(e: Expr, x: string): DirectAnti | null {
   const xNode: Expr = { kind: 'var', name: x }
-  if (e.kind === 'var' && e.name === x) return div(pow(xNode, num(2)), num(2))
+  if (e.kind === 'var' && e.name === x) {
+    return { expr: div(pow(xNode, num(2)), num(2)), ruleId: 'i/power' }
+  }
   if (e.kind === 'pow' && e.base.kind === 'var' && e.base.name === x &&
       !dependsOn(e.exp, x)) {
-    if (e.exp.kind === 'num' && e.exp.value === -1) return fn('ln', fn('abs', xNode))
+    if (e.exp.kind === 'num' && e.exp.value === -1) {
+      return { expr: fn('ln', fn('abs', xNode)), ruleId: 'i/recip' }
+    }
     const nPlus1 = simplify(add(e.exp, num(1)))
-    return div(pow(xNode, nPlus1), nPlus1)
+    return { expr: div(pow(xNode, nPlus1), nPlus1), ruleId: 'i/power' }
   }
   if (e.kind === 'pow' && e.base.kind === 'const' && e.base.name === 'e' &&
-      e.exp.kind === 'var' && e.exp.name === x) return e
+      e.exp.kind === 'var' && e.exp.name === x) {
+    return { expr: e, ruleId: 'i/exp' }
+  }
   if (e.kind === 'fn' && e.arg.kind === 'var' && e.arg.name === x) {
-    if (e.name === 'sin') return neg(fn('cos', xNode))
-    if (e.name === 'cos') return fn('sin', xNode)
-    if (e.name === 'ln') return add(mul(xNode, fn('ln', xNode)), neg(xNode))
+    if (e.name === 'sin') return { expr: neg(fn('cos', xNode)), ruleId: 'i/sin' }
+    if (e.name === 'cos') return { expr: fn('sin', xNode), ruleId: 'i/cos' }
+    if (e.name === 'ln') return { expr: add(mul(xNode, fn('ln', xNode)), neg(xNode)), ruleId: 'i/by-parts' }
   }
   // c / x  →  c · ln|x|.
   if (e.kind === 'div' && !dependsOn(e.num, x) &&
       e.den.kind === 'var' && e.den.name === x) {
-    return mul(e.num, fn('ln', fn('abs', xNode)))
+    return { expr: mul(e.num, fn('ln', fn('abs', xNode))), ruleId: 'i/recip' }
   }
   return null
 }
@@ -453,8 +464,18 @@ function tryByParts(depFactors: Expr[], x: string): Rewrite | null {
   const dv = dvFactors.length === 1
     ? dvFactors[0]!
     : (dvFactors.length === 0 ? num(1) : { kind: 'mul' as const, factors: dvFactors })
-  // v = ∫dv. Compute it via the engine (no walkthrough needed here).
-  const v = tryDirectIntegrate(dv, x)
+  // v = ∫dv. Try a direct antiderivative first so we can credit which rule
+  // supplied v (for the sub-rule chip on the step card). Fall back to other
+  // paths if the integrand needs more work.
+  let v: Expr | null = null
+  let vRuleId: string | undefined
+  const directV = directAntiderivative(dv, x)
+  if (directV) {
+    v = directV.expr
+    vRuleId = directV.ruleId
+  } else {
+    v = tryDirectIntegrate(dv, x)
+  }
   if (!v) return null
   // du = u' dx; compute u' symbolically.
   const du = differentiate(u, x).result
@@ -465,6 +486,7 @@ function tryByParts(depFactors: Expr[], x: string): Rewrite | null {
   return {
     rewritten: result,
     ruleId: 'i/by-parts',
+    subRuleId: vRuleId,
     detail: `By LIATE: u = ${shortLabel(u)}, dv = ${shortLabel(dv)} dx. Then v = ${shortLabel(v)}, du = (${shortLabel(du)}) dx.`,
   }
 }
@@ -473,7 +495,7 @@ function tryByParts(depFactors: Expr[], x: string): Rewrite | null {
 // compute v without exposing its inner walkthrough.
 function tryDirectIntegrate(e: Expr, x: string): Expr | null {
   const direct = directAntiderivative(e, x)
-  if (direct) return direct
+  if (direct) return direct.expr
   // Try linear-sub one level deep.
   const linear = tryLinearSub(e, x)
   if (linear && linear.ruleId !== UNSUPPORTED_RULE) return linear.rewritten
@@ -500,12 +522,18 @@ export function integrate(input: Expr, x = 'x'): Walkthrough {
     const r = rewriteFirst(current, x)
     if (!r) break
     if (r.ruleId === UNSUPPORTED_RULE) {
-      steps.push({ ruleId: r.ruleId, before: current, after: current, detail: r.detail })
+      steps.push({
+        ruleId: r.ruleId, before: current, after: current,
+        detail: r.detail, subRuleId: r.subRuleId,
+      })
       break
     }
     const next = r.rewritten
     if (eq(next, current)) break  // safety
-    steps.push({ ruleId: r.ruleId, before: current, after: next, detail: r.detail })
+    steps.push({
+      ruleId: r.ruleId, before: current, after: next,
+      detail: r.detail, subRuleId: r.subRuleId,
+    })
     current = next
   }
 

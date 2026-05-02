@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { parse, parseEquation, ParseError } from './lib/calculus/parser'
 import { differentiate } from './lib/calculus/differentiate'
 import { integrate, integrateDefinite } from './lib/calculus/integrate'
@@ -7,6 +7,8 @@ import { differentiateImplicit } from './lib/calculus/implicit'
 import { toLatex } from './lib/calculus/latex'
 import type { Walkthrough } from './lib/calculus/step'
 import type { ImplicitWalkthrough } from './lib/calculus/implicit'
+import { readHash, writeHash, loadHistory, pushHistory, saveHistory } from './lib/permalink'
+import type { Tab } from './lib/permalink'
 
 import ExpressionInput from './components/ExpressionInput.vue'
 import StepCard from './components/StepCard.vue'
@@ -15,7 +17,6 @@ import RulesReference from './components/RulesReference.vue'
 import MathTex from './components/MathTex.vue'
 import ThemeToggle from './components/ThemeToggle.vue'
 
-type Tab = 'diff' | 'int' | 'implicit' | 'rules'
 const tab = ref<Tab>('diff')
 
 // Handler for "Try it" buttons in the rules reference.
@@ -129,7 +130,10 @@ const activeOutcome = computed(() =>
 const usedRuleIds = computed(() => {
   const set = new Set<string>()
   const wt = activeOutcome.value.walkthrough
-  if (wt) for (const s of wt.steps) set.add(s.ruleId)
+  if (wt) for (const s of wt.steps) {
+    set.add(s.ruleId)
+    if (s.subRuleId) set.add(s.subRuleId)
+  }
   return set
 })
 
@@ -166,6 +170,82 @@ const headerExpression = computed(() => {
 const sidebarCategory = computed<'diff' | 'int' | 'implicit'>(() =>
   tab.value === 'int' ? 'int' : tab.value === 'implicit' ? 'implicit' : 'diff',
 )
+
+// ─── Permalink (URL hash) ─────────────────────────────────────────────
+// Restore tab + input from the hash on mount so bookmarks and shared links
+// land on the right state.
+onMounted(() => {
+  const restored = readHash()
+  if (!restored) return
+  if (restored.tab) tab.value = restored.tab
+  if (restored.diffInput !== undefined) diffInput.value = restored.diffInput
+  if (restored.intInput !== undefined) intInput.value = restored.intInput
+  if (restored.intDefinite !== undefined) intDefinite.value = restored.intDefinite
+  if (restored.intLower !== undefined) intLower.value = restored.intLower
+  if (restored.intUpper !== undefined) intUpper.value = restored.intUpper
+  if (restored.implInput !== undefined) implInput.value = restored.implInput
+})
+
+// Keep the hash in sync as the user types or switches tabs. This persists
+// state across reload and lets her bookmark or share a specific question.
+watch(
+  [tab, diffInput, intInput, intDefinite, intLower, intUpper, implInput],
+  () => writeHash({
+    tab: tab.value,
+    diffInput: diffInput.value,
+    intInput: intInput.value,
+    intDefinite: intDefinite.value,
+    intLower: intLower.value,
+    intUpper: intUpper.value,
+    implInput: implInput.value,
+  }),
+  { deep: false },
+)
+
+// ─── Recent history (localStorage) ────────────────────────────────────
+const diffHistory = ref<string[]>(loadHistory('diff'))
+const intHistory  = ref<string[]>(loadHistory('int'))
+const implHistory = ref<string[]>(loadHistory('implicit'))
+
+// Add the *current* input to history when it produced a successful walkthrough.
+// We debounce by waiting until the input has been stable for a moment via the
+// watcher firing only when the outcome is OK.
+function rememberSuccess(t: Exclude<Tab, 'rules'>, input: string) {
+  const trimmed = input.trim()
+  if (!trimmed) return
+  const next = pushHistory(t, trimmed)
+  if (t === 'diff') diffHistory.value = next
+  else if (t === 'int') intHistory.value = next
+  else implHistory.value = next
+}
+
+// Debounce: only push to history after the input has been stable for 1.2s
+// AND it parsed successfully. Using a per-tab timer.
+const histTimers: Record<Exclude<Tab, 'rules'>, number | null> = {
+  diff: null, int: null, implicit: null,
+}
+function scheduleRemember(t: Exclude<Tab, 'rules'>, input: string, ok: boolean) {
+  const w = window as unknown as { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout }
+  if (histTimers[t] !== null) w.clearTimeout(histTimers[t]!)
+  if (!ok) return
+  histTimers[t] = w.setTimeout(() => rememberSuccess(t, input), 1200)
+}
+watch([diffInput, () => diffOutcome.value.ok], ([s, ok]) => scheduleRemember('diff', s, ok))
+watch([intInput,  () => intOutcome.value.ok],  ([s, ok]) => scheduleRemember('int',  s, ok))
+watch([implInput, () => implOutcome.value.ok], ([s, ok]) => scheduleRemember('implicit', s, ok))
+
+// ─── Copy permalink ───────────────────────────────────────────────────
+const copyState = ref<'idle' | 'copied'>('idle')
+async function copyPermalink() {
+  if (typeof window === 'undefined') return
+  try {
+    await navigator.clipboard.writeText(window.location.href)
+    copyState.value = 'copied'
+    window.setTimeout(() => (copyState.value = 'idle'), 1500)
+  } catch {
+    // Clipboard may not be available — silently ignore.
+  }
+}
 </script>
 
 <template>
@@ -202,6 +282,8 @@ const sidebarCategory = computed<'diff' | 'int' | 'implicit'>(() =>
             label="Expression to differentiate"
             placeholder="e.g. 3x^2 + sin(2x)"
             :examples="diffExamples"
+            :recent="diffHistory"
+            @remove-recent="(s) => { diffHistory = diffHistory.filter(x => x !== s); saveHistory('diff', diffHistory) }"
           />
           <template v-else-if="tab === 'int'">
             <ExpressionInput
@@ -209,6 +291,8 @@ const sidebarCategory = computed<'diff' | 'int' | 'implicit'>(() =>
               label="Expression to integrate"
               placeholder="e.g. cos(3x + 1)"
               :examples="intExamples"
+              :recent="intHistory"
+              @remove-recent="(s) => { intHistory = intHistory.filter(x => x !== s); saveHistory('int', intHistory) }"
             />
             <div class="definite-row">
               <label class="checkbox">
@@ -234,6 +318,8 @@ const sidebarCategory = computed<'diff' | 'int' | 'implicit'>(() =>
             placeholder="e.g. x^2 + y^2 = 1"
             :equation="true"
             :examples="implExamples"
+            :recent="implHistory"
+            @remove-recent="(s) => { implHistory = implHistory.filter(x => x !== s); saveHistory('implicit', implHistory) }"
           />
         </section>
 
@@ -250,10 +336,28 @@ const sidebarCategory = computed<'diff' | 'int' | 'implicit'>(() =>
             </div>
           </div>
 
-          <h2 class="walkthrough-title">
-            Walkthrough
-            <span class="step-count">{{ activeOutcome.walkthrough.steps.length }} step<template v-if="activeOutcome.walkthrough.steps.length !== 1">s</template></span>
-          </h2>
+          <div class="walkthrough-bar">
+            <h2 class="walkthrough-title">
+              Walkthrough
+              <span class="step-count">{{ activeOutcome.walkthrough.steps.length }} step<template v-if="activeOutcome.walkthrough.steps.length !== 1">s</template></span>
+            </h2>
+            <button
+              class="copy-link"
+              type="button"
+              @click="copyPermalink"
+              :title="copyState === 'copied' ? 'Copied to clipboard' : 'Copy a shareable link to this question'"
+            >
+              <svg v-if="copyState === 'idle'" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <path d="M9 4h7l4 4v9a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z" stroke="currentColor" stroke-width="1.6" fill="none"/>
+                <path d="M14 4v4h4" stroke="currentColor" stroke-width="1.6" fill="none"/>
+                <path d="M3 10v9a3 3 0 0 0 3 3h7" stroke="currentColor" stroke-width="1.6" fill="none" opacity="0.55"/>
+              </svg>
+              <svg v-else viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                <path d="M5 12l5 5L20 7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>{{ copyState === 'copied' ? 'Copied' : 'Copy link' }}</span>
+            </button>
+          </div>
 
           <div v-if="activeOutcome.walkthrough.steps.length === 0" class="no-steps">
             No transformation needed — the expression is already in its simplest form.
@@ -454,6 +558,12 @@ const sidebarCategory = computed<'diff' | 'int' | 'implicit'>(() =>
 .answer-label { color: var(--accent); }
 .result-answer .katex-display { font-size: 1.1em; }
 
+.walkthrough-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 .walkthrough-title {
   margin: 0;
   font-size: 11px;
@@ -465,6 +575,26 @@ const sidebarCategory = computed<'diff' | 'int' | 'implicit'>(() =>
   align-items: baseline;
   gap: 12px;
 }
+.copy-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, background-color 0.12s;
+}
+.copy-link:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.copy-link svg { display: block; }
 .step-count {
   font-size: 12px;
   color: var(--text-muted);

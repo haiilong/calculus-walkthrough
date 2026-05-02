@@ -17,10 +17,12 @@ const meta = computed(() => RULES[props.step.ruleId] ?? {
   plain: '',
   category: 'algebra' as const,
 })
+const subMeta = computed(() => props.step.subRuleId ? RULES[props.step.subRuleId] ?? null : null)
 
 const beforeTex = computed(() => toLatex(props.step.before))
 const afterTex = computed(() => toLatex(props.step.after))
 const categoryClass = computed(() => `cat-${meta.value.category}`)
+const subCategoryClass = computed(() => subMeta.value ? `cat-${subMeta.value.category}` : '')
 </script>
 
 <template>
@@ -28,12 +30,20 @@ const categoryClass = computed(() => `cat-${meta.value.category}`)
     <header class="step-head">
       <span class="step-num">{{ index + 1 }}</span>
       <span class="rule-chip" :class="categoryClass">{{ meta.name }}</span>
+      <template v-if="subMeta">
+        <span class="chip-sep" aria-hidden="true">+</span>
+        <span class="rule-chip rule-chip-sub" :class="subCategoryClass">{{ subMeta.name }}</span>
+      </template>
       <span v-if="meta.formula" class="rule-formula">
         <MathTex :tex="meta.formula" />
       </span>
     </header>
 
     <p v-if="meta.plain" class="rule-plain">{{ meta.plain }}</p>
+    <div v-if="subMeta && subMeta.formula" class="sub-rule-line">
+      <span class="sub-rule-label">uses</span>
+      <MathTex :tex="subMeta.formula" />
+    </div>
 
     <div class="transform">
       <div class="state state-before">
@@ -103,6 +113,34 @@ const categoryClass = computed(() => `cat-${meta.value.category}`)
   color: var(--text-dim);
   flex: 1;
   min-width: 0;
+}
+.chip-sep {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  user-select: none;
+}
+.rule-chip-sub {
+  /* visual differentiation: outlined rather than filled */
+  background: transparent !important;
+}
+.sub-rule-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  background: var(--panel-bg-soft);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.sub-rule-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 .rule-plain {
   margin: 0;

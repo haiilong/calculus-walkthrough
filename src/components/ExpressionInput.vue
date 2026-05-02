@@ -10,8 +10,12 @@ const props = defineProps<{
   placeholder?: string
   equation?: boolean
   examples?: string[]
+  recent?: string[]
 }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  'remove-recent': [value: string]
+}>()
 
 const parsed = computed(() => {
   const src = props.modelValue.trim()
@@ -36,6 +40,10 @@ const parsed = computed(() => {
 function pickExample(ex: string) {
   emit('update:modelValue', ex)
 }
+function removeRecent(ex: string, e: MouseEvent) {
+  e.stopPropagation()
+  emit('remove-recent', ex)
+}
 </script>
 
 <template>
@@ -56,6 +64,24 @@ function pickExample(ex: string) {
       <span v-if="!modelValue.trim()" class="hint">preview appears here</span>
       <MathTex v-else-if="parsed.ok" :tex="parsed.latex" :display="true" />
       <span v-else class="error">{{ parsed.error || 'parse error' }}</span>
+    </div>
+    <div v-if="recent && recent.length" class="examples examples-recent">
+      <span class="examples-label">recent:</span>
+      <span v-for="ex in recent" :key="ex" class="recent-chip-wrap">
+        <button
+          class="example-chip recent-chip"
+          type="button"
+          @click="pickExample(ex)"
+          :title="`Reload: ${ex}`"
+        >{{ ex }}</button>
+        <button
+          class="recent-remove"
+          type="button"
+          @click="(e) => removeRecent(ex, e)"
+          title="Remove from history"
+          aria-label="Remove from history"
+        >×</button>
+      </span>
     </div>
     <div v-if="examples && examples.length" class="examples">
       <span class="examples-label">try:</span>
@@ -143,5 +169,35 @@ function pickExample(ex: string) {
   background: var(--chip-bg-hover);
   border-color: var(--accent);
   color: var(--text);
+}
+
+.examples-recent { margin-bottom: -2px; }
+.recent-chip-wrap {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+}
+.recent-chip-wrap:hover { border-color: var(--accent); }
+.recent-chip-wrap .recent-chip {
+  border: none;
+  border-radius: 0;
+  border-right: 1px solid var(--border-soft);
+}
+.recent-chip-wrap:hover .recent-chip { border-right-color: var(--accent); }
+.recent-remove {
+  padding: 0 6px;
+  background: var(--chip-bg);
+  border: none;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s, background-color 0.12s;
+}
+.recent-remove:hover {
+  background: var(--chip-bg-hover);
+  color: var(--error);
 }
 </style>

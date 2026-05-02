@@ -14,6 +14,13 @@ export interface Step {
   before: Expr
   after: Expr
   detail?: string
+  // Optional secondary rule that the primary rule "uses". For chain rule, this
+  // is the standard derivative of the outer function (e.g. d/du ln u = 1/u).
+  // For linear substitution, it's the antiderivative of the outer function
+  // before the 1/a adjustment. The UI shows this as a paired chip so the
+  // student sees both the structural rule and the library derivative it
+  // invokes.
+  subRuleId?: string
 }
 
 export interface Walkthrough {

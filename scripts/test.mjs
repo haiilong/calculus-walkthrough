@@ -286,6 +286,40 @@ function testDiffLatexNoCollision(name, src) {
   } catch (e) { bad(name, e.message) }
 }
 
+// ─── Sub-rule tagging tests ─────────────────────────────────────────
+// Chain rule and linear-sub steps should always credit the underlying
+// outer-fn rule via subRuleId, so the UI can show both chips.
+
+function testHasSubRule(name, src, expectedRuleId, expectedSubRuleId, mode = 'diff') {
+  try {
+    const e = parse(src)
+    const wt = mode === 'int' ? integrate(e, 'x') : differentiate(e, 'x')
+    const step = wt.steps.find(s => s.ruleId === expectedRuleId)
+    if (!step) return bad(name, 'no step with ruleId=' + expectedRuleId)
+    if (step.subRuleId !== expectedSubRuleId) {
+      return bad(name, 'expected subRuleId=' + expectedSubRuleId + ', got ' + step.subRuleId)
+    }
+    ok(name + ' (' + expectedRuleId + ' + ' + expectedSubRuleId + ')')
+  } catch (e) { bad(name, e.message) }
+}
+
+console.log('\\n\\x1b[1mSub-rule tagging\\x1b[0m')
+testHasSubRule('chain rule on ln(sin(x)) → uses d/ln',     'ln(sin(x))',    'd/chain', 'd/ln')
+testHasSubRule('chain rule on sin(2x) → uses d/sin',        'sin(2x)',       'd/chain', 'd/sin')
+testHasSubRule('chain rule on cos(x^2) → uses d/cos',       'cos(x^2)',      'd/chain', 'd/cos')
+testHasSubRule('chain rule on tan(2x) → uses d/tan',        'tan(2x)',       'd/chain', 'd/tan')
+testHasSubRule('chain rule on e^(x^2) → uses d/exp',        'e^(x^2)',       'd/chain', 'd/exp')
+testHasSubRule('chain rule on (x+1)^4 → uses d/power',      '(x+1)^4',       'd/chain', 'd/power')
+testHasSubRule('chain rule on sqrt(1+x^2) → uses d/sqrt',   'sqrt(1+x^2)',   'd/chain', 'd/sqrt')
+testHasSubRule('linear-sub on cos(3x+1) → uses i/cos',      'cos(3x+1)',     'i/linear-sub', 'i/cos', 'int')
+testHasSubRule('linear-sub on e^(2x) → uses i/exp',         'e^(2x)',        'i/linear-sub', 'i/exp', 'int')
+testHasSubRule('linear-sub on (2x+1)^4 → uses i/power',     '(2x+1)^4',      'i/linear-sub', 'i/power', 'int')
+testHasSubRule('linear-sub on 1/(2x+5) → uses i/recip',     '1/(2x+5)',      'i/linear-sub', 'i/recip', 'int')
+testHasSubRule('by-parts on x e^x → uses i/exp (for v)',    'x e^x',         'i/by-parts',   'i/exp',    'int')
+testHasSubRule('by-parts on x sin(x) → uses i/sin',         'x sin(x)',      'i/by-parts',   'i/sin',    'int')
+testHasSubRule('by-parts on x cos(x) → uses i/cos',         'x cos(x)',      'i/by-parts',   'i/cos',    'int')
+testHasSubRule('by-parts on ln(x) → uses d/ln (for du)',    'ln(x)',         'i/by-parts',   'd/ln',     'int')
+
 console.log('\\n\\x1b[1mLaTeX rendering\\x1b[0m')
 testLatexContains('3 * 2 inserts \\\\cdot',           '3 * 2',           '\\\\cdot')
 testLatexContains('3 * 2 * x inserts \\\\cdot',       '3 * 2 * x',       '\\\\cdot')

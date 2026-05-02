@@ -25,6 +25,7 @@ interface Rewrite {
   rewritten: Expr
   ruleId: string
   detail?: string
+  subRuleId?: string
 }
 
 // In implicit differentiation we treat e.g. y as a function of x. The set
@@ -212,6 +213,7 @@ function rewritePow(base: Expr, exponent: Expr, x: string): Rewrite {
     return {
       rewritten: mul(exponent, pow(base, nMinus1), derivOp(base, x)),
       ruleId: 'd/chain',
+      subRuleId: 'd/power',
       detail: 'Outer function is the power; inner function is the base.',
     }
   }
@@ -225,6 +227,7 @@ function rewritePow(base: Expr, exponent: Expr, x: string): Rewrite {
       return {
         rewritten: mul(pow(base, exponent), derivOp(exponent, x)),
         ruleId: 'd/chain',
+        subRuleId: 'd/exp',
         detail: 'e raised to anything is its own derivative; multiply by the derivative of the exponent.',
       }
     }
@@ -236,6 +239,7 @@ function rewritePow(base: Expr, exponent: Expr, x: string): Rewrite {
     return {
       rewritten: mul(pow(base, exponent), lnA, derivOp(exponent, x)),
       ruleId: 'd/chain',
+      subRuleId: 'd/expb',
       detail: 'Outer is a^u; multiply by ln(a) and by the derivative of the exponent.',
     }
   }
@@ -282,10 +286,13 @@ function rewriteFn(name: FnName, inner: Expr, x: string): Rewrite {
   if (innerIsX) {
     return { rewritten: entry.f(u), ruleId: entry.rule }
   }
-  // Chain rule wrap.
+  // Chain rule wrap. The "sub-rule" is the standard derivative of the outer
+  // function — essential for the student to see ("chain rule, with d/du ln u
+  // = 1/u plugged in for the outer").
   return {
     rewritten: mul(entry.f(u), derivOp(u, x)),
     ruleId: 'd/chain',
+    subRuleId: entry.rule,
     detail: `Outer function is ${name}; inner function is the argument inside.`,
   }
 }
@@ -312,7 +319,13 @@ export function differentiate(
       const r = rewriteFirst(current, x)
       if (!r) break
       const next = r.rewritten
-      steps.push({ ruleId: r.ruleId, before: current, after: next, detail: r.detail })
+      steps.push({
+        ruleId: r.ruleId,
+        before: current,
+        after: next,
+        detail: r.detail,
+        subRuleId: r.subRuleId,
+      })
       current = next
     }
 
