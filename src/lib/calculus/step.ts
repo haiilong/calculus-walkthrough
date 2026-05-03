@@ -26,6 +26,11 @@ export interface Step {
   // changed within the larger expression.
   focusBefore?: Expr
   focusAfter?: Expr
+  // Path from the root of `after` down to the highlighted sub-expression,
+  // encoded as child indices (add/mul → index into terms/factors; neg/fn/
+  // derivOp/intOp → 0; div → 0=num 1=den; pow → 0=base 1=exp).
+  // Preferred over focusAfter because it survives duplicate literals.
+  focusAfterPath?: number[]
 }
 
 export interface Walkthrough {

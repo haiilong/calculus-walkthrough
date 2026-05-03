@@ -28,6 +28,7 @@ interface Rewrite {
   subRuleId?: string
   focusBefore?: Expr
   focusAfter?: Expr
+  focusAfterPath?: number[]
 }
 
 // In implicit differentiation we treat e.g. y as a function of x. The set
@@ -43,11 +44,12 @@ function dependsOn(e: Expr, x: string): boolean {
 }
 
 // Try to apply one rule somewhere in `e`. Returns null if there is no
-// derivOp anywhere to rewrite.
-function rewriteFirst(e: Expr, x: string): Rewrite | null {
+// derivOp anywhere to rewrite. `path` tracks the position of the current node
+// in the tree so the caller can record exactly which sub-expression changed.
+function rewriteFirst(e: Expr, x: string, path: number[] = []): Rewrite | null {
   if (e.kind === 'derivOp') {
     const r = rewriteDerivOp(e.arg, e.varName || x)
-    return { ...r, focusBefore: e, focusAfter: r.rewritten }
+    return { ...r, focusBefore: e, focusAfter: r.rewritten, focusAfterPath: path }
   }
 
   switch (e.kind) {
@@ -57,12 +59,12 @@ function rewriteFirst(e: Expr, x: string): Rewrite | null {
     case 'deriv':
       return null
     case 'neg': {
-      const r = rewriteFirst(e.arg, x)
+      const r = rewriteFirst(e.arg, x, [...path, 0])
       return r ? { ...r, rewritten: neg(r.rewritten) } : null
     }
     case 'add': {
       for (let i = 0; i < e.terms.length; i++) {
-        const r = rewriteFirst(e.terms[i]!, x)
+        const r = rewriteFirst(e.terms[i]!, x, [...path, i])
         if (r) {
           const newTerms = [...e.terms]
           newTerms[i] = r.rewritten
@@ -73,7 +75,7 @@ function rewriteFirst(e: Expr, x: string): Rewrite | null {
     }
     case 'mul': {
       for (let i = 0; i < e.factors.length; i++) {
-        const r = rewriteFirst(e.factors[i]!, x)
+        const r = rewriteFirst(e.factors[i]!, x, [...path, i])
         if (r) {
           const newFactors = [...e.factors]
           newFactors[i] = r.rewritten
@@ -83,25 +85,25 @@ function rewriteFirst(e: Expr, x: string): Rewrite | null {
       return null
     }
     case 'div': {
-      const rN = rewriteFirst(e.num, x)
+      const rN = rewriteFirst(e.num, x, [...path, 0])
       if (rN) return { ...rN, rewritten: { kind: 'div', num: rN.rewritten, den: e.den } }
-      const rD = rewriteFirst(e.den, x)
+      const rD = rewriteFirst(e.den, x, [...path, 1])
       if (rD) return { ...rD, rewritten: { kind: 'div', num: e.num, den: rD.rewritten } }
       return null
     }
     case 'pow': {
-      const rB = rewriteFirst(e.base, x)
+      const rB = rewriteFirst(e.base, x, [...path, 0])
       if (rB) return { ...rB, rewritten: { kind: 'pow', base: rB.rewritten, exp: e.exp } }
-      const rE = rewriteFirst(e.exp, x)
+      const rE = rewriteFirst(e.exp, x, [...path, 1])
       if (rE) return { ...rE, rewritten: { kind: 'pow', base: e.base, exp: rE.rewritten } }
       return null
     }
     case 'fn': {
-      const r = rewriteFirst(e.arg, x)
+      const r = rewriteFirst(e.arg, x, [...path, 0])
       return r ? { ...r, rewritten: { kind: 'fn', name: e.name, arg: r.rewritten } } : null
     }
     case 'intOp': {
-      const r = rewriteFirst(e.arg, x)
+      const r = rewriteFirst(e.arg, x, [...path, 0])
       return r ? { ...r, rewritten: { kind: 'intOp', arg: r.rewritten, varName: e.varName } } : null
     }
   }
@@ -127,13 +129,19 @@ function rewriteDerivOp(arg: Expr, x: string): Rewrite {
     case 'deriv':
       // Already a derivative placeholder (dy/dx). Leave unchanged.
       return { rewritten: arg, ruleId: 'a/rewrite' }
-    case 'neg':
-      // Constant factor of -1 passes through.
+    case 'neg': {
+      const inner = arg.arg
+      // If inner is a product, merge -1 so the sign and any numeric multipliers
+      // are pulled out in a single step instead of two.
+      if (inner.kind === 'mul') {
+        return rewriteMul([num(-1), ...inner.factors], x)
+      }
       return {
-        rewritten: neg(derivOp(arg.arg, x)),
+        rewritten: neg(derivOp(inner, x)),
         ruleId: 'd/const-mul',
         detail: 'The leading minus sign is a constant factor and stays put.',
       }
+    }
     case 'add':
       return {
         rewritten: add(...arg.terms.map(t => derivOp(t, x))),
@@ -165,8 +173,12 @@ function rewriteMul(factors: Expr[], x: string): Rewrite {
     const rest = depFactors.length === 1
       ? depFactors[0]!
       : { kind: 'mul' as const, factors: depFactors }
+    // Fold multiple constant factors (e.g. -1 and 2) into one numeric coefficient.
+    const constExpr: Expr = constFactors.length === 1
+      ? constFactors[0]!
+      : simplify({ kind: 'mul' as const, factors: constFactors })
     return {
-      rewritten: mul(...constFactors, derivOp(rest, x)),
+      rewritten: mul(constExpr, derivOp(rest, x)),
       ruleId: 'd/const-mul',
       detail: constFactors.length === 1
         ? `${describe(constFactors[0]!)} is a constant factor — pull it outside d/dx.`
@@ -323,19 +335,22 @@ export function differentiate(
     for (let i = 0; i < 300; i++) {
       const r = rewriteFirst(current, x)
       if (!r) break
-      // Drop trivial identities (×1, +0) implicitly so each step starts clean.
-      const next = dropIdentities(r.rewritten)
-      if (eq(next, current)) break
+      // Keep raw result as step's `after` so focusAfter points into the visible
+      // expression. Then advance `current` with identities dropped so subsequent
+      // steps start clean.
+      const rawNext = r.rewritten
+      const cleanNext = dropIdentities(rawNext)
+      if (eq(cleanNext, current)) break
       steps.push({
         ruleId: r.ruleId,
         before: current,
-        after: next,
+        after: rawNext,
         detail: r.detail,
         subRuleId: r.subRuleId,
         focusBefore: r.focusBefore,
-        focusAfter: r.focusAfter ? dropIdentities(r.focusAfter) : undefined,
+        focusAfterPath: r.focusAfterPath,
       })
-      current = next
+      current = cleanNext
     }
 
     if (!opts.skipFinalSimplify) {

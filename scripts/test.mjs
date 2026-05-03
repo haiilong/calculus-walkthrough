@@ -423,6 +423,20 @@ testSimplify('1^x',            '1^x',            '1')
 testSimplify('-(-x)',          '-(-x)',          'x')
 testSimplify('flatten add',    '(x + 1) + (2 + x)',  '2 x + 3')
 testSimplify('flatten mul',    '(2 * x) * (3 * x)',  '6 x^2')
+// neg factor in mul: mul(x, neg(sin(x))) should simplify to -x sin(x) not (-1)x sin(x)
+{
+  const negInMul = simplify({ kind: 'mul', factors: [parse('x'), { kind: 'neg', arg: parse('sin(x)') }] })
+  const r = equivalentAtPoints(negInMul, parse('-1 * x * sin(x)'), 'x', [-1, 0.5, 2], 1e-9)
+  if (r.ok) ok('simplify: x*(-sin(x)) → -x sin(x): ' + toLatex(negInMul))
+  else bad('simplify: x*(-sin(x)) → -x sin(x)', r.why + ' got: ' + toLatex(negInMul))
+}
+// latex: non-leading neg factor in mul must be parenthesised (not "x -sin(x)")
+{
+  const e = { kind: 'mul', factors: [parse('x'), { kind: 'neg', arg: parse('sin(x)') }] }
+  const tex = toLatex(e)
+  if (tex.includes('\\left(-')) ok('latex: non-leading neg in mul gets parens → ' + tex)
+  else bad('latex: non-leading neg in mul gets parens', 'expected \\\\left(- in: ' + tex)
+}
 // Rational coefficient folding: 2*(1/2)*sin(x) → sin(x)
 {
   const sinX = simplify({ kind: 'mul', factors: [
@@ -455,6 +469,15 @@ testDiff('d/dx (x^7)',               'x^7',               '7x^6')
 testDiff('d/dx (x^(1/2))',           'x^(1/2)',           '1/(2 sqrt(x))', { points: [0.5, 1.2, 4] })
 testDiff('d/dx (1/x)',               '1/x',               '-1/x^2', { points: [0.5, 1.2, 4] })
 testDiff('d/dx (3x^2)',              '3x^2',              '6x')
+// neg-mul merge: d/dx(-2x) should need exactly 2 engine steps (const-mul + variable), not 3
+{
+  try {
+    const wt = differentiate(parse('-2x'), 'x')
+    const engineSteps = wt.steps.filter(s => !['a/simplify','a/expand'].includes(s.ruleId))
+    if (engineSteps.length > 2) bad('d/dx(-2x) neg-mul merge', 'expected ≤2 engine steps, got ' + engineSteps.length + ' (' + engineSteps.map(s=>s.ruleId).join(', ') + ')')
+    else ok('d/dx(-2x) neg-mul merge [' + engineSteps.length + ' engine steps]')
+  } catch (e) { bad('d/dx(-2x) neg-mul merge', e.message) }
+}
 testDiff('d/dx (3x^2 + 5x)',         '3x^2 + 5x',         '6x + 5')
 testDiff('d/dx (3x^2 + 5x + 7)',     '3x^2 + 5x + 7',     '6x + 5')
 testDiff('d/dx (x^3 - 2x + 4)',      'x^3 - 2x + 4',      '3x^2 - 2')
@@ -472,6 +495,7 @@ testDiff('d/dx (e^(x^2))',           'e^(x^2)',           '2x e^(x^2)')
 testDiff('d/dx (e^(2x))',            'e^(2x)',            '2 e^(2x)')
 testDiff('d/dx (ln(x^2 + 1))',       'ln(x^2 + 1)',       '2x/(x^2 + 1)')
 testDiff('d/dx (sqrt(1 + x^2))',     'sqrt(1 + x^2)',     'x/sqrt(1 + x^2)')
+testDiff('d/dx (x cos(x))  product', 'x cos(x)',          'cos(x) - x sin(x)')
 testDiff('d/dx (x sin(x))  product', 'x sin(x)',          'sin(x) + x cos(x)')
 testDiff('d/dx (x^2 e^x)   product', 'x^2 e^x',           '2x e^x + x^2 e^x')
 testDiff('d/dx (x^3 ln(x)) product', 'x^3 ln(x)',         '3 x^2 ln(x) + x^2', { points: [0.5, 1.2, 4] })

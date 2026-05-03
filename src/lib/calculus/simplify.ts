@@ -66,7 +66,7 @@ export function simplify(e: Expr): Expr {
         if (c.coef === 0) continue
         if (c.coef === 1) out.push(c.rest)
         else if (c.coef === -1) out.push(neg(c.rest))
-        else out.push(mul(num(c.coef), c.rest))
+        else out.push(simplify(mul(num(c.coef), c.rest)))
       }
       if (constant !== 0) out.push(num(constant))
       if (out.length === 0) return num(0)
@@ -127,6 +127,21 @@ export function simplify(e: Expr): Expr {
         else factors.push(pow(c.base, c.exp))
       }
       const isCoefOne = coefP === 1 && coefQ === 1
+
+      // coefP = -1: emit neg(inner) instead of mul(-1, ...) so that the add
+      // simplifier can later combine "a + neg(b·f)" as "a - b·f" naturally.
+      if (coefP === -1 && coefQ === 1) {
+        // Flatten any mul node that landed in factors via neg(mul(...)) stripping.
+        const flat2: Expr[] = []
+        for (const f of factors) {
+          if (f.kind === 'mul') flat2.push(...f.factors)
+          else flat2.push(f)
+        }
+        if (flat2.length === 0) return num(-1)
+        if (flat2.length === 1) return neg(flat2[0]!)
+        return neg({ kind: 'mul', factors: flat2 })
+      }
+
       if (!isCoefOne) {
         factors.unshift(coefQ === 1 ? num(coefP) : div(num(coefP), num(coefQ)))
       }
@@ -252,12 +267,166 @@ export function dropIdentities(e: Expr): Expr {
   }
 }
 
+// ─── common-factor cancellation in div ───────────────────────────────────────
+
+// Get the multiplicative factors in a term (peek inside neg).
+function getTermFactors(t: Expr): Expr[] {
+  if (t.kind === 'mul') return t.factors
+  if (t.kind === 'neg') return getTermFactors(t.arg)
+  return [t]
+}
+
+// Remove one occurrence of `factor` from `t`. Returns unchanged `t` if absent.
+// Also handles pow(base, n): removing `base` once gives pow(base, n-1).
+function removeOneFactor(t: Expr, factor: Expr): Expr {
+  if (eq(t, factor)) return num(1)
+  if (t.kind === 'neg') {
+    const inner = removeOneFactor(t.arg, factor)
+    return eq(inner, t.arg) ? t : neg(inner)
+  }
+  if (t.kind === 'mul') {
+    const idx = t.factors.findIndex(f => eq(f, factor))
+    if (idx >= 0) {
+      const rest = t.factors.filter((_, i) => i !== idx)
+      if (rest.length === 0) return num(1)
+      if (rest.length === 1) return rest[0]!
+      return { kind: 'mul', factors: rest }
+    }
+    // factor might be the base of a power inside the mul
+    const pidx = t.factors.findIndex(
+      f => f.kind === 'pow' && eq(f.base, factor)
+    )
+    if (pidx >= 0) {
+      const p = t.factors[pidx] as Extract<Expr, { kind: 'pow' }>
+      const newExp = simplify(add(p.exp, num(-1)))
+      const newFactor: Expr = isZero(newExp) ? num(1) : isOne(newExp) ? p.base : pow(p.base, newExp)
+      const rest = [...t.factors.slice(0, pidx), newFactor, ...t.factors.slice(pidx + 1)]
+      return simplify({ kind: 'mul', factors: rest })
+    }
+    return t
+  }
+  // Bare pow(base, n): removing base once gives pow(base, n-1)
+  if (t.kind === 'pow' && eq(t.base, factor)) {
+    const newExp = simplify(add(t.exp, num(-1)))
+    if (isZero(newExp)) return num(1)
+    if (isOne(newExp)) return t.base
+    return pow(t.base, newExp)
+  }
+  return t
+}
+
+// Compute a - b symbolically.  Flattens neg(a+b) → -a + -b first so that
+// simplify can combine like terms across the subtraction.
+function symDiff(a: Expr, b: Expr): Expr {
+  const terms: Expr[] = []
+  const push = (e: Expr) => (e.kind === 'add' ? terms.push(...e.terms) : terms.push(e))
+  push(a)
+  if (b.kind === 'add') { for (const t of b.terms) push(neg(t)) }
+  else push(neg(b))
+  return simplify(terms.length === 1 ? terms[0]! : { kind: 'add', terms })
+}
+
+// Try to cancel `factor` (once) from `den`. Returns new denominator or null.
+function cancelFromDen(factor: Expr, den: Expr): Expr | null {
+  if (eq(den, factor)) return num(1)
+
+  if (den.kind === 'mul') {
+    const idx = den.factors.findIndex(f => eq(f, factor))
+    if (idx >= 0) {
+      const rest = den.factors.filter((_, i) => i !== idx)
+      if (rest.length === 0) return num(1)
+      if (rest.length === 1) return rest[0]!
+      return { kind: 'mul', factors: rest }
+    }
+  }
+
+  // pow(base, denExp) vs pow(base, factorExp) — cancel one copy of factorExp
+  if (den.kind === 'pow') {
+    const factorBase = factor.kind === 'pow' ? factor.base : factor
+    const factorExp: Expr = factor.kind === 'pow' ? factor.exp : num(1)
+    if (eq(factorBase, den.base)) {
+      const newExp = symDiff(den.exp, factorExp)
+      if (isZero(newExp)) return num(1)
+      return pow(den.base, newExp)
+    }
+  }
+
+  return null
+}
+
+// True if `factor` divides term `t` (directly or as a base of a power).
+function termContainsFactor(t: Expr, factor: Expr): boolean {
+  const factors = getTermFactors(t)
+  if (factors.some(f => eq(f, factor))) return true
+  // Also accept factor as the base of any power factor: x divides x^n
+  return factors.some(f => f.kind === 'pow' && eq(f.base, factor))
+}
+
+// Cancel factors common to ALL numerator terms against the denominator.
+// Only activates on div(add(...), den); safe to call on any Expr.
+function cancelCommonNumFactors(e: Expr): Expr {
+  if (e.kind !== 'div' || e.num.kind !== 'add') return e
+  const terms = e.num.terms
+  // Collect candidates from the first term: both direct factors and power bases.
+  const firstFactors = getTermFactors(terms[0]!).filter(f => f.kind !== 'num')
+  const candidates: Expr[] = []
+  for (const f of firstFactors) {
+    candidates.push(f)
+    // pow(base, n) → also try base itself as a candidate
+    if (f.kind === 'pow' && f.exp.kind === 'num' && f.exp.value > 1) {
+      candidates.push(f.base)
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (!terms.every(t => termContainsFactor(t, candidate))) continue
+    const newDen = cancelFromDen(candidate, e.den)
+    if (newDen === null) continue
+
+    const newTerms = terms.map(t => removeOneFactor(t, candidate))
+    const simpNum = simplify({ kind: 'add', terms: newTerms })
+    const simpDen = simplify(newDen)
+    if (isOne(simpDen)) return simpNum
+    // Recurse in case multiple factors can be cancelled.
+    return cancelCommonNumFactors({ kind: 'div', num: simpNum, den: simpDen })
+  }
+  return e
+}
+
+// Walk the entire tree and apply cancelCommonNumFactors at every div node.
+function deepCancelFactors(e: Expr): Expr {
+  switch (e.kind) {
+    case 'num': case 'const': case 'var': case 'deriv': return e
+    case 'neg': return { kind: 'neg', arg: deepCancelFactors(e.arg) }
+    case 'fn':  return { kind: 'fn',  name: e.name, arg: deepCancelFactors(e.arg) }
+    case 'add': return { kind: 'add', terms:   e.terms.map(deepCancelFactors) }
+    case 'mul': return { kind: 'mul', factors: e.factors.map(deepCancelFactors) }
+    case 'pow': return { kind: 'pow', base: deepCancelFactors(e.base), exp: deepCancelFactors(e.exp) }
+    case 'derivOp': return { kind: 'derivOp', arg: deepCancelFactors(e.arg), varName: e.varName }
+    case 'intOp':   return { kind: 'intOp',   arg: deepCancelFactors(e.arg), varName: e.varName }
+    case 'div': {
+      const n = deepCancelFactors(e.num)
+      const d = deepCancelFactors(e.den)
+      return cancelCommonNumFactors({ kind: 'div', num: n, den: d })
+    }
+  }
+}
+
 // Distribute multiplication over addition: a*(b+c) → a*b + a*c.
+// Also pushes neg through add: -(a+b) → -a + -b, so that like terms from
+// both sides of a subtraction can be combined by the simplifier.
 // Called repeatedly by expandAndSimplify.
 function distributeOnce(e: Expr): Expr {
   switch (e.kind) {
     case 'num': case 'const': case 'var': case 'deriv': return e
-    case 'neg': return { kind: 'neg', arg: distributeOnce(e.arg) }
+    case 'neg': {
+      const inner = distributeOnce(e.arg)
+      // -(a + b + ...) → -a + -b + ...  so simplify can combine like terms
+      if (inner.kind === 'add') {
+        return { kind: 'add', terms: inner.terms.map(t => neg(t)) }
+      }
+      return { kind: 'neg', arg: inner }
+    }
     case 'fn': return { kind: 'fn', name: e.name, arg: distributeOnce(e.arg) }
     case 'pow': return { kind: 'pow', base: distributeOnce(e.base), exp: distributeOnce(e.exp) }
     case 'div': return { kind: 'div', num: distributeOnce(e.num), den: distributeOnce(e.den) }
@@ -296,5 +465,8 @@ export function expandAndSimplify(e: Expr): Expr {
     if (eq(s, cur)) break
     cur = s
   }
+  // Cancel common factors shared by all numerator terms against the denominator.
+  const cancelled = deepCancelFactors(cur)
+  if (!eq(cancelled, cur)) cur = simplify(cancelled)
   return cur
 }

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Step } from '../lib/calculus/step'
-import { eq as astEq } from '../lib/calculus/ast'
 import { RULES } from '../lib/calculus/rules'
 import { toLatex } from '../lib/calculus/latex'
 import MathTex from './MathTex.vue'
@@ -19,19 +18,17 @@ const meta = computed(() => RULES[props.step.ruleId] ?? {
   category: 'algebra' as const,
 })
 const subMeta = computed(() => props.step.subRuleId ? RULES[props.step.subRuleId] ?? null : null)
-
-const beforeTex = computed(() => toLatex(props.step.before))
-const afterTex = computed(() => toLatex(props.step.after))
 const categoryClass = computed(() => `cat-${meta.value.category}`)
 const subCategoryClass = computed(() => subMeta.value ? `cat-${subMeta.value.category}` : '')
 
-// Focus highlight: show the specific sub-expression that changed, but only
-// when it differs from the full before/after (otherwise redundant).
-const focusTex = computed(() => {
-  const { focusBefore, focusAfter } = props.step
-  if (!focusBefore || !focusAfter) return null
-  if (astEq(focusBefore, props.step.before) && astEq(focusAfter, props.step.after)) return null
-  return { before: toLatex(focusBefore), after: toLatex(focusAfter) }
+// Render the result expression, highlighting the sub-expression that was
+// just rewritten. `focusAfterPath` gives the exact tree position so
+// duplicate literals (e.g. num(1)) are never mis-highlighted.
+// Path length 0 means the whole expression was rewritten — skip highlight.
+const afterTex = computed(() => {
+  const { focusAfterPath, after } = props.step
+  const hl = focusAfterPath && focusAfterPath.length > 0 ? focusAfterPath : undefined
+  return toLatex(after, 0, hl)
 })
 </script>
 
@@ -55,24 +52,8 @@ const focusTex = computed(() => {
       <MathTex :tex="subMeta.formula" />
     </div>
 
-    <div v-if="focusTex" class="focus-highlight">
-      <MathTex :tex="focusTex.before" />
-      <span class="focus-arrow" aria-hidden="true">→</span>
-      <MathTex :tex="focusTex.after" />
-    </div>
-
-    <div class="transform">
-      <div class="state state-before">
-        <MathTex :tex="beforeTex" :display="true" />
-      </div>
-      <div class="arrow" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18">
-          <path d="M12 4v14m0 0l-5-5m5 5l5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        </svg>
-      </div>
-      <div class="state state-after">
-        <MathTex :tex="afterTex" :display="true" />
-      </div>
+    <div class="state">
+      <MathTex :tex="afterTex" :display="true" />
     </div>
 
     <p v-if="step.detail" class="step-detail">{{ step.detail }}</p>
@@ -137,7 +118,6 @@ const focusTex = computed(() => {
   user-select: none;
 }
 .rule-chip-sub {
-  /* visual differentiation: outlined rather than filled */
   background: transparent !important;
 }
 .sub-rule-line {
@@ -165,13 +145,6 @@ const focusTex = computed(() => {
   line-height: 1.5;
 }
 
-.transform {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-}
 .state {
   width: 100%;
   background: var(--bg);
@@ -179,40 +152,6 @@ const focusTex = computed(() => {
   padding: 16px;
   border: 1px solid var(--border-soft);
   font-size: 18px;
-}
-.state-after {
-  border-color: rgba(74, 222, 128, 0.35);
-  background: var(--ok-soft);
-}
-:root[data-theme='light'] .state-after {
-  border-color: rgba(22, 163, 74, 0.30);
-}
-.arrow {
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-}
-
-.focus-highlight {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  background: var(--accent-soft);
-  border: 1px solid rgba(96, 165, 250, 0.25);
-  border-radius: 6px;
-  font-size: 15px;
-  flex-wrap: wrap;
-}
-:root[data-theme='light'] .focus-highlight {
-  border-color: rgba(37, 99, 235, 0.20);
-}
-.focus-arrow {
-  color: var(--text-muted);
-  font-size: 13px;
-  flex-shrink: 0;
 }
 
 .step-detail {

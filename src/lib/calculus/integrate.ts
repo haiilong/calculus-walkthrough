@@ -31,14 +31,15 @@ interface Rewrite {
   subRuleId?: string
   focusBefore?: Expr
   focusAfter?: Expr
+  focusAfterPath?: number[]
 }
 
 const UNSUPPORTED_RULE = 'a/unsupported'
 
-function rewriteFirst(e: Expr, x: string): Rewrite | null {
+function rewriteFirst(e: Expr, x: string, path: number[] = []): Rewrite | null {
   if (e.kind === 'intOp') {
     const r = rewriteIntOp(e.arg, e.varName || x)
-    return { ...r, focusBefore: e, focusAfter: r.rewritten }
+    return { ...r, focusBefore: e, focusAfter: r.rewritten, focusAfterPath: path }
   }
 
   switch (e.kind) {
@@ -48,12 +49,12 @@ function rewriteFirst(e: Expr, x: string): Rewrite | null {
     case 'deriv':
       return null
     case 'neg': {
-      const r = rewriteFirst(e.arg, x)
+      const r = rewriteFirst(e.arg, x, [...path, 0])
       return r ? { ...r, rewritten: neg(r.rewritten) } : null
     }
     case 'add': {
       for (let i = 0; i < e.terms.length; i++) {
-        const r = rewriteFirst(e.terms[i]!, x)
+        const r = rewriteFirst(e.terms[i]!, x, [...path, i])
         if (r) {
           const newTerms = [...e.terms]
           newTerms[i] = r.rewritten
@@ -64,7 +65,7 @@ function rewriteFirst(e: Expr, x: string): Rewrite | null {
     }
     case 'mul': {
       for (let i = 0; i < e.factors.length; i++) {
-        const r = rewriteFirst(e.factors[i]!, x)
+        const r = rewriteFirst(e.factors[i]!, x, [...path, i])
         if (r) {
           const newFactors = [...e.factors]
           newFactors[i] = r.rewritten
@@ -74,25 +75,25 @@ function rewriteFirst(e: Expr, x: string): Rewrite | null {
       return null
     }
     case 'div': {
-      const rN = rewriteFirst(e.num, x)
+      const rN = rewriteFirst(e.num, x, [...path, 0])
       if (rN) return { ...rN, rewritten: { kind: 'div', num: rN.rewritten, den: e.den } }
-      const rD = rewriteFirst(e.den, x)
+      const rD = rewriteFirst(e.den, x, [...path, 1])
       if (rD) return { ...rD, rewritten: { kind: 'div', num: e.num, den: rD.rewritten } }
       return null
     }
     case 'pow': {
-      const rB = rewriteFirst(e.base, x)
+      const rB = rewriteFirst(e.base, x, [...path, 0])
       if (rB) return { ...rB, rewritten: { kind: 'pow', base: rB.rewritten, exp: e.exp } }
-      const rE = rewriteFirst(e.exp, x)
+      const rE = rewriteFirst(e.exp, x, [...path, 1])
       if (rE) return { ...rE, rewritten: { kind: 'pow', base: e.base, exp: rE.rewritten } }
       return null
     }
     case 'fn': {
-      const r = rewriteFirst(e.arg, x)
+      const r = rewriteFirst(e.arg, x, [...path, 0])
       return r ? { ...r, rewritten: { kind: 'fn', name: e.name, arg: r.rewritten } } : null
     }
     case 'derivOp': {
-      const r = rewriteFirst(e.arg, x)
+      const r = rewriteFirst(e.arg, x, [...path, 0])
       return r ? { ...r, rewritten: { kind: 'derivOp', arg: r.rewritten, varName: e.varName } } : null
     }
   }
@@ -533,16 +534,19 @@ export function integrate(input: Expr, x = 'x'): Walkthrough {
       })
       break
     }
-    // Drop trivial identities (×1, +0) implicitly so each step starts clean.
-    const next = dropIdentities(r.rewritten)
-    if (eq(next, current)) break  // safety
+    // Keep raw result as step's `after` so focusAfter points into the visible
+    // expression. Then advance `current` with identities dropped so subsequent
+    // steps start clean.
+    const rawNext = r.rewritten
+    const cleanNext = dropIdentities(rawNext)
+    if (eq(cleanNext, current)) break  // safety
     steps.push({
-      ruleId: r.ruleId, before: current, after: next,
+      ruleId: r.ruleId, before: current, after: rawNext,
       detail: r.detail, subRuleId: r.subRuleId,
       focusBefore: r.focusBefore,
-      focusAfter: r.focusAfter ? dropIdentities(r.focusAfter) : undefined,
+      focusAfterPath: r.focusAfterPath,
     })
-    current = next
+    current = cleanNext
   }
 
   const simplified = simplify(current)
