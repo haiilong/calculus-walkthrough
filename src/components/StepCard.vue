@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Step } from '../lib/calculus/step'
+import { eq as astEq } from '../lib/calculus/ast'
 import { RULES } from '../lib/calculus/rules'
 import { toLatex } from '../lib/calculus/latex'
 import MathTex from './MathTex.vue'
@@ -23,6 +24,15 @@ const beforeTex = computed(() => toLatex(props.step.before))
 const afterTex = computed(() => toLatex(props.step.after))
 const categoryClass = computed(() => `cat-${meta.value.category}`)
 const subCategoryClass = computed(() => subMeta.value ? `cat-${subMeta.value.category}` : '')
+
+// Focus highlight: show the specific sub-expression that changed, but only
+// when it differs from the full before/after (otherwise redundant).
+const focusTex = computed(() => {
+  const { focusBefore, focusAfter } = props.step
+  if (!focusBefore || !focusAfter) return null
+  if (astEq(focusBefore, props.step.before) && astEq(focusAfter, props.step.after)) return null
+  return { before: toLatex(focusBefore), after: toLatex(focusAfter) }
+})
 </script>
 
 <template>
@@ -43,6 +53,12 @@ const subCategoryClass = computed(() => subMeta.value ? `cat-${subMeta.value.cat
     <div v-if="subMeta && subMeta.formula" class="sub-rule-line">
       <span class="sub-rule-label">uses</span>
       <MathTex :tex="subMeta.formula" />
+    </div>
+
+    <div v-if="focusTex" class="focus-highlight">
+      <MathTex :tex="focusTex.before" />
+      <span class="focus-arrow" aria-hidden="true">→</span>
+      <MathTex :tex="focusTex.after" />
     </div>
 
     <div class="transform">
@@ -177,6 +193,26 @@ const subCategoryClass = computed(() => subMeta.value ? `cat-${subMeta.value.cat
   align-items: center;
   justify-content: center;
   height: 20px;
+}
+
+.focus-highlight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(96, 165, 250, 0.25);
+  border-radius: 6px;
+  font-size: 15px;
+  flex-wrap: wrap;
+}
+:root[data-theme='light'] .focus-highlight {
+  border-color: rgba(37, 99, 235, 0.20);
+}
+.focus-arrow {
+  color: var(--text-muted);
+  font-size: 13px;
+  flex-shrink: 0;
 }
 
 .step-detail {

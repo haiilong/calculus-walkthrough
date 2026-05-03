@@ -73,7 +73,9 @@ export function toLatex(e: Expr, parentPrec = 0): string {
     case 'deriv':
       return `\\frac{d${e.varName}}{dx}`
     case 'neg':
-      return wrap(`-${toLatex(e.arg, P_NEG)}`)
+      // Use P_MUL as threshold: only add-nodes need parens (-（a+b) is ambiguous,
+      // but -(2x) is not — "-2x" reads fine without brackets).
+      return wrap(`-${toLatex(e.arg, P_MUL)}`)
     case 'add': {
       let out = ''
       e.terms.forEach((t, i) => {
@@ -81,7 +83,7 @@ export function toLatex(e: Expr, parentPrec = 0): string {
           // Force parens when negating a sum, otherwise -(a+b) renders as -a+b.
           const inner = t.arg.kind === 'add'
             ? paren(toLatex(t.arg, 0))
-            : toLatex(t.arg, P_NEG)
+            : toLatex(t.arg, P_MUL)
           out += i === 0 ? `-${inner}` : ` - ${inner}`
         } else if (t.kind === 'num' && t.value < 0) {
           out += i === 0 ? fmtNum(t.value) : ` - ${fmtNum(-t.value)}`

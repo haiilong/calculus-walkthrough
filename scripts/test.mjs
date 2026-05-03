@@ -423,6 +423,28 @@ testSimplify('1^x',            '1^x',            '1')
 testSimplify('-(-x)',          '-(-x)',          'x')
 testSimplify('flatten add',    '(x + 1) + (2 + x)',  '2 x + 3')
 testSimplify('flatten mul',    '(2 * x) * (3 * x)',  '6 x^2')
+// Rational coefficient folding: 2*(1/2)*sin(x) → sin(x)
+{
+  const sinX = simplify({ kind: 'mul', factors: [
+    { kind: 'num', value: 2 },
+    { kind: 'div', num: { kind: 'num', value: 1 }, den: { kind: 'num', value: 2 } },
+    parse('sin(x)'),
+  ]})
+  const r2 = equivalentAtPoints(sinX, parse('sin(x)'), 'x', [-1, 0.5, 2], 1e-9)
+  if (r2.ok) ok('simplify: 2*(1/2)*sin(x) → sin(x): ' + toLatex(sinX))
+  else bad('simplify: 2*(1/2)*sin(x) → sin(x)', r2.why + ' got: ' + toLatex(sinX))
+}
+// Rational coefficient folding: 3*(1/3)*x → x
+{
+  const xE = simplify({ kind: 'mul', factors: [
+    { kind: 'num', value: 3 },
+    { kind: 'div', num: { kind: 'num', value: 1 }, den: { kind: 'num', value: 3 } },
+    parse('x'),
+  ]})
+  const r3 = equivalentAtPoints(xE, parse('x'), 'x', [-1, 0.5, 2], 1e-9)
+  if (r3.ok) ok('simplify: 3*(1/3)*x → x: ' + toLatex(xE))
+  else bad('simplify: 3*(1/3)*x → x', r3.why + ' got: ' + toLatex(xE))
+}
 
 console.log('\\n\\x1b[1mDifferentiation\\x1b[0m')
 testDiff('d/dx (5)',                 '5',                 '0')
@@ -486,6 +508,24 @@ testInt('∫ x^2 sin(x) dx',       'x^2 sin(x)')
 testInt('∫ x cos(x) dx',         'x cos(x)')
 testInt('∫ ln(x) dx',            'ln(x)', { points: [0.5, 1.5, 4] })
 testInt('∫ 2x dx',               '2x')
+testInt('∫ 2cos(2x) dx',         '2cos(2x)')
+testInt('∫ 3sin(3x) dx',         '3sin(3x)')
+testInt('∫ 4e^(2x) dx',          '4e^(2x)')
+testInt('∫ 6(2x+1)^2 dx',        '6(2x+1)^2', { points: [0.3, 1.5, 4] })
+
+// Verify the simplifier folds 2*(1/2) → 1 (regression test for const-mul + linear-sub).
+{
+  try {
+    const wt = integrate(parse('2cos(2x)'), 'x')
+    const tex = toLatex(wt.result)
+    // result should be sin(2x), not 2*(1/2)*sin(2x)
+    if (tex.includes('\\\\frac{1}{2}') || tex.includes('0.5')) {
+      bad('simplify 2*(1/2)*sin(2x) → sin(2x)', 'result still contains 1/2: ' + tex)
+    } else {
+      ok('simplify 2*(1/2)*sin(2x) → sin(2x): ' + tex)
+    }
+  } catch(e) { bad('simplify 2*(1/2)*sin(2x) → sin(2x)', e.message) }
+}
 
 console.log('\\n\\x1b[1mDefinite integration\\x1b[0m')
 testDefiniteInt('∫₀¹ x² dx = 1/3',       'x^2',     0,           1,           1/3)

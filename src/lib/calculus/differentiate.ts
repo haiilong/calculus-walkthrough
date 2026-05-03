@@ -18,7 +18,7 @@ import {
   add, clone, cst, dependsOn as astDependsOn, deriv, derivOp, div, eq, fn,
   mul, neg, num, pow,
 } from './ast'
-import { simplify } from './simplify'
+import { dropIdentities, expandAndSimplify, simplify } from './simplify'
 import type { Step, Walkthrough } from './step'
 
 interface Rewrite {
@@ -26,6 +26,8 @@ interface Rewrite {
   ruleId: string
   detail?: string
   subRuleId?: string
+  focusBefore?: Expr
+  focusAfter?: Expr
 }
 
 // In implicit differentiation we treat e.g. y as a function of x. The set
@@ -43,7 +45,10 @@ function dependsOn(e: Expr, x: string): boolean {
 // Try to apply one rule somewhere in `e`. Returns null if there is no
 // derivOp anywhere to rewrite.
 function rewriteFirst(e: Expr, x: string): Rewrite | null {
-  if (e.kind === 'derivOp') return rewriteDerivOp(e.arg, e.varName || x)
+  if (e.kind === 'derivOp') {
+    const r = rewriteDerivOp(e.arg, e.varName || x)
+    return { ...r, focusBefore: e, focusAfter: r.rewritten }
+  }
 
   switch (e.kind) {
     case 'num':
@@ -318,13 +323,17 @@ export function differentiate(
     for (let i = 0; i < 300; i++) {
       const r = rewriteFirst(current, x)
       if (!r) break
-      const next = r.rewritten
+      // Drop trivial identities (×1, +0) implicitly so each step starts clean.
+      const next = dropIdentities(r.rewritten)
+      if (eq(next, current)) break
       steps.push({
         ruleId: r.ruleId,
         before: current,
         after: next,
         detail: r.detail,
         subRuleId: r.subRuleId,
+        focusBefore: r.focusBefore,
+        focusAfter: r.focusAfter ? dropIdentities(r.focusAfter) : undefined,
       })
       current = next
     }
@@ -334,6 +343,11 @@ export function differentiate(
       if (!eq(simplified, current)) {
         steps.push({ ruleId: 'a/simplify', before: current, after: simplified })
         current = simplified
+      }
+      const expanded = expandAndSimplify(current)
+      if (!eq(expanded, current)) {
+        steps.push({ ruleId: 'a/expand', before: current, after: expanded })
+        current = expanded
       }
     }
 

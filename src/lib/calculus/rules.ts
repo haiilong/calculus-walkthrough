@@ -193,4 +193,10 @@ export const RULES: Record<string, RuleMeta> = {
     formula: '',
     plain: 'No rule in this tutor handles this form. Try rewriting it by hand, or break it into smaller pieces.',
   },
+  'a/expand': {
+    id: 'a/expand', category: 'algebra',
+    name: 'Further simplification',
+    formula: '',
+    plain: 'Expand brackets, distribute multiplication over addition, and combine all like terms.',
+  },
 }

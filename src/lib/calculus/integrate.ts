@@ -21,7 +21,7 @@ import {
   neg, num, pow,
 } from './ast'
 import { differentiate } from './differentiate'
-import { simplify } from './simplify'
+import { dropIdentities, expandAndSimplify, simplify } from './simplify'
 import type { Step, Walkthrough } from './step'
 
 interface Rewrite {
@@ -29,12 +29,17 @@ interface Rewrite {
   ruleId: string
   detail?: string
   subRuleId?: string
+  focusBefore?: Expr
+  focusAfter?: Expr
 }
 
 const UNSUPPORTED_RULE = 'a/unsupported'
 
 function rewriteFirst(e: Expr, x: string): Rewrite | null {
-  if (e.kind === 'intOp') return rewriteIntOp(e.arg, e.varName || x)
+  if (e.kind === 'intOp') {
+    const r = rewriteIntOp(e.arg, e.varName || x)
+    return { ...r, focusBefore: e, focusAfter: r.rewritten }
+  }
 
   switch (e.kind) {
     case 'num':
@@ -528,11 +533,14 @@ export function integrate(input: Expr, x = 'x'): Walkthrough {
       })
       break
     }
-    const next = r.rewritten
+    // Drop trivial identities (×1, +0) implicitly so each step starts clean.
+    const next = dropIdentities(r.rewritten)
     if (eq(next, current)) break  // safety
     steps.push({
       ruleId: r.ruleId, before: current, after: next,
       detail: r.detail, subRuleId: r.subRuleId,
+      focusBefore: r.focusBefore,
+      focusAfter: r.focusAfter ? dropIdentities(r.focusAfter) : undefined,
     })
     current = next
   }
@@ -541,6 +549,11 @@ export function integrate(input: Expr, x = 'x'): Walkthrough {
   if (!eq(simplified, current)) {
     steps.push({ ruleId: 'a/simplify', before: current, after: simplified })
     current = simplified
+  }
+  const expanded = expandAndSimplify(current)
+  if (!eq(expanded, current)) {
+    steps.push({ ruleId: 'a/expand', before: current, after: expanded })
+    current = expanded
   }
 
   return { input, result: current, steps }

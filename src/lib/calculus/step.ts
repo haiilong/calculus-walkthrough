@@ -21,6 +21,11 @@ export interface Step {
   // student sees both the structural rule and the library derivative it
   // invokes.
   subRuleId?: string
+  // The specific sub-expression that was rewritten by this step (e.g. the
+  // derivOp or intOp node that fired). Used by the UI to soft-highlight what
+  // changed within the larger expression.
+  focusBefore?: Expr
+  focusAfter?: Expr
 }
 
 export interface Walkthrough {
