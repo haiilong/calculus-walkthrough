@@ -81,17 +81,19 @@ export function simplify(e: Expr): Expr {
         if (s.kind === 'mul') flat.push(...s.factors)
         else flat.push(s)
       }
-      // Collect numeric coefficient as integer rational p/q so that patterns
-      // like 2 * (1/2) * sin(x) reduce to sin(x) rather than staying messy.
+      // Collect numeric coefficient as integer rational p/q.
+      // Symbolic div factors are split into numerator/denominator groups so
+      // that e.g. x^2 * (1/(x*sqrt(x^2+1))) * (1/x) cancels to 1/sqrt(x^2+1).
       let coefP = 1, coefQ = 1
-      const others: Expr[] = []
+      const numOthers: Expr[] = []
+      const denOthers: Expr[] = []
       let signFlip = false
       for (const f of flat) {
         if (f.kind === 'num' && Number.isInteger(f.value)) {
           coefP *= f.value
         } else if (f.kind === 'neg') {
           signFlip = !signFlip
-          others.push(f.arg)
+          numOthers.push(f.arg)
         } else if (f.kind === 'div') {
           const nv = asNum(f.num)
           const dv = asNum(f.den)
@@ -99,10 +101,33 @@ export function simplify(e: Expr): Expr {
               Number.isInteger(nv) && Number.isInteger(dv)) {
             coefP *= nv; coefQ *= dv
           } else {
-            others.push(f)
+            // Extract integer parts of num/den into the rational coef;
+            // symbolic parts go into numOthers/denOthers for power-combining.
+            if (nv !== null && Number.isInteger(nv)) {
+              coefP *= nv
+            } else if (f.num.kind === 'mul') {
+              for (const x of f.num.factors) {
+                const xv = asNum(x)
+                if (xv !== null && Number.isInteger(xv)) coefP *= xv
+                else numOthers.push(x)
+              }
+            } else if (!isOne(f.num)) {
+              numOthers.push(f.num)
+            }
+            if (dv !== null && Number.isInteger(dv)) {
+              coefQ *= dv
+            } else if (f.den.kind === 'mul') {
+              for (const x of f.den.factors) {
+                const xv = asNum(x)
+                if (xv !== null && Number.isInteger(xv)) coefQ *= xv
+                else denOthers.push(x)
+              }
+            } else {
+              denOthers.push(f.den)
+            }
           }
         } else {
-          others.push(f)
+          numOthers.push(f)
         }
       }
       if (signFlip) coefP = -coefP
@@ -112,42 +137,86 @@ export function simplify(e: Expr): Expr {
       if (coefQ < 0) { coefP = -coefP; coefQ = -coefQ }
       if (coefP === 0) return num(0)
 
-      // Combine like factors into powers: x*x → x^2, x*x^2 → x^3.
-      const combined: Array<{ base: Expr; exp: Expr }> = []
-      for (const f of others) {
-        const { base, exp } = splitPower(f)
-        const existing = combined.find(c => eq(c.base, base))
-        if (existing) existing.exp = simplify(add(existing.exp, exp))
-        else combined.push({ base, exp })
+      // Combine like bases by adding exponents (numerator and denominator separately).
+      const combinePowers = (fs: Expr[]): Array<{ base: Expr; exp: Expr }> => {
+        const c: Array<{ base: Expr; exp: Expr }> = []
+        for (const f of fs) {
+          const { base, exp } = splitPower(f)
+          const ex = c.find(x => eq(x.base, base))
+          if (ex) ex.exp = simplify(add(ex.exp, exp))
+          else c.push({ base, exp })
+        }
+        return c
       }
+      const numCombined = combinePowers(numOthers)
+      const denCombined = combinePowers(denOthers)
+
+      // Cancel matching bases: subtract denominator exponent from numerator exponent.
+      const finalDen: Array<{ base: Expr; exp: Expr }> = []
+      for (const dc of denCombined) {
+        const nc = numCombined.find(c => eq(c.base, dc.base))
+        if (nc) {
+          const newExp = symDiff(nc.exp, dc.exp)
+          const expN = asNum(newExp)
+          if (expN !== null && expN < 0) {
+            nc.exp = num(0)
+            finalDen.push({ base: dc.base, exp: num(-expN) })
+          } else {
+            nc.exp = newExp
+          }
+        } else {
+          finalDen.push(dc)
+        }
+      }
+
+      // Build numerator and denominator factor lists.
       const factors: Expr[] = []
-      for (const c of combined) {
+      for (const c of numCombined) {
         if (isZero(c.exp)) continue
         if (isOne(c.exp)) factors.push(c.base)
         else factors.push(pow(c.base, c.exp))
       }
+      const denFactors: Expr[] = []
+      for (const c of finalDen) {
+        if (isZero(c.exp)) continue
+        if (isOne(c.exp)) denFactors.push(c.base)
+        else denFactors.push(pow(c.base, c.exp))
+      }
+      const hasDen = denFactors.length > 0
       const isCoefOne = coefP === 1 && coefQ === 1
 
-      // coefP = -1: emit neg(inner) instead of mul(-1, ...) so that the add
-      // simplifier can later combine "a + neg(b·f)" as "a - b·f" naturally.
-      if (coefP === -1 && coefQ === 1) {
-        // Flatten any mul node that landed in factors via neg(mul(...)) stripping.
+      // Negative coefficient: always emit neg(inner) instead of mul(-n, ...) so
+      // that add renders "a - n·f" rather than "a + -n·f".
+      if (coefP < 0 && coefQ === 1) {
+        if (coefP !== -1) factors.unshift(num(-coefP))
         const flat2: Expr[] = []
         for (const f of factors) {
           if (f.kind === 'mul') flat2.push(...f.factors)
           else flat2.push(f)
         }
-        if (flat2.length === 0) return num(-1)
-        if (flat2.length === 1) return neg(flat2[0]!)
-        return neg({ kind: 'mul', factors: flat2 })
+        if (!hasDen) {
+          if (flat2.length === 0) return num(coefP)
+          if (flat2.length === 1 && flat2[0]!.kind === 'num') return num(-flat2[0]!.value)
+          return neg(flat2.length === 1 ? flat2[0]! : { kind: 'mul', factors: flat2 })
+        }
+        const inner: Expr = flat2.length === 0 ? num(1)
+          : flat2.length === 1 ? flat2[0]!
+          : { kind: 'mul', factors: flat2 }
+        const denExpr: Expr = denFactors.length === 1 ? denFactors[0]!
+          : { kind: 'mul', factors: denFactors }
+        return neg({ kind: 'div', num: inner, den: denExpr })
       }
 
       if (!isCoefOne) {
         factors.unshift(coefQ === 1 ? num(coefP) : div(num(coefP), num(coefQ)))
       }
-      if (factors.length === 0) return coefQ === 1 ? num(coefP) : div(num(coefP), num(coefQ))
-      if (factors.length === 1) return factors[0]!
-      return { kind: 'mul', factors }
+      const numExpr: Expr = factors.length === 0 ? num(1)
+        : factors.length === 1 ? factors[0]!
+        : { kind: 'mul', factors }
+      if (!hasDen) return numExpr
+      const denExpr: Expr = denFactors.length === 1 ? denFactors[0]!
+        : { kind: 'mul', factors: denFactors }
+      return { kind: 'div', num: numExpr, den: denExpr }
     }
 
     case 'div': {
